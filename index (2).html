@@ -15,7 +15,7 @@ html,body{height:100%;margin:0;overscroll-behavior:none;touch-action:none;-webki
 body{background:var(--bg);color:var(--ink);font-family:"Noto Sans","Segoe UI",system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;overflow:hidden}
 canvas{display:block;touch-action:none;background:#08081e;border-radius:6px;image-rendering:auto}
 #bar{height:48px;display:flex;align-items:center;gap:12px;font-size:.8rem;padding:0 8px}
-#bar span{max-width:60vw;line-height:1.3}
+#bar span{max-width:calc(100vw - 140px);line-height:1.3}
 button{font:inherit;font-weight:600;border:0;border-radius:8px;padding:7px 14px;background:var(--btn);color:var(--btn-ink);cursor:pointer}
 button:focus-visible{outline:3px solid var(--btn);outline-offset:2px}
 .tc{display:none}
@@ -36,19 +36,31 @@ const BOX={player:[60,70],enemy:[60,50],boss:[170,170],bullet:[10,26]};
 const IMG={};let loaded=0;
 for(const k in SRC){const im=new Image();im.onload=()=>{if(++loaded===4)start();};im.src=SRC[k];IMG[k]=im;}
 
-function drawImg(n,x,y){
-  const im=IMG[n],b=BOX[n],s=Math.min(b[0]/im.width,b[1]/im.height),w=im.width*s,h=im.height*s;
+const TINT={};
+function enemyImg(lv){
+  if(lv<=1)return IMG.enemy;
+  if(TINT[lv])return TINT[lv];
+  const im=IMG.enemy,c=document.createElement("canvas");c.width=im.width;c.height=im.height;
+  const g=c.getContext("2d");g.drawImage(im,0,0);
+  g.globalCompositeOperation="source-atop";
+  g.fillStyle="hsla("+((lv*67)%360)+",90%,55%,0.6)";g.fillRect(0,0,c.width,c.height);
+  return TINT[lv]=c;
+}
+function drawImg(n,x,y,img){
+  const im=img||IMG[n],b=BOX[n],s=Math.min(b[0]/im.width,b[1]/im.height),w=im.width*s,h=im.height*s;
   ctx.drawImage(im,x-w/2,y-h/2,w,h);
 }
 const rnd=(a,b)=>Math.floor(Math.random()*(b-a+1))+a;
 const dist=(ax,ay,bx,by)=>Math.hypot(ax-bx,ay-by);
 
 let stars=Array.from({length:80},()=>[rnd(0,W),rnd(0,H),0.5+Math.random()*2.5]);
+const BOOST=[{n:"+1 Амь",c:"#ff6ea0",l:"+"},{n:"Хурдан буудалт",c:"#4aa8ff",l:">>"},{n:"Гурвалсан сум",c:"#b06cff",l:"3"},{n:"Бамбай",c:"#4ade80",l:"O"}];
+let boosts=[],toast={t:0,text:"",c:"#fff"};
 let player,bullets,ebullets,enemies,coins,boss,score,coinCount,level,nextBoss,spawnTimer,over,paused,lastShot,gt,best=0;
 try{best=+localStorage.getItem("sw-best")||0;}catch(e){}
 
 function reset(){
-  player={x:W/2,y:H-90,hp:5,inv:0};
+  player={x:W/2,y:H-90,hp:5,inv:0,rapid:0,triple:0,shield:0};boosts=[];toast.t=0;
   bullets=[];ebullets=[];enemies=[];coins=[];boss=null;
   score=0;coinCount=0;level=1;nextBoss=1000;spawnTimer=0;over=false;paused=false;lastShot=0;gt=0;
 }
@@ -85,11 +97,16 @@ cv.addEventListener("pointerup",()=>{drag=null;});
 cv.addEventListener("pointercancel",()=>{drag=null;});
 
 function fit(){
-  const s=Math.min(innerWidth/W,(innerHeight-document.getElementById("bar").offsetHeight-4)/H);
+  const vv=window.visualViewport;
+  const aw=Math.min(document.body.clientWidth,vv?vv.width:innerWidth);
+  const ah=Math.min(document.body.clientHeight,vv?vv.height:innerHeight)-document.getElementById("bar").offsetHeight-12;
+  const s=Math.max(0.2,Math.min(aw/W,ah/H));
   cv.style.width=Math.floor(W*s)+"px";cv.style.height=Math.floor(H*s)+"px";
 }
 addEventListener("resize",fit);
 addEventListener("orientationchange",()=>setTimeout(fit,200));
+if(window.visualViewport)visualViewport.addEventListener("resize",fit);
+setTimeout(fit,300);setTimeout(fit,1000);
 document.addEventListener("touchmove",e=>e.preventDefault(),{passive:false});
 cv.addEventListener("contextmenu",e=>e.preventDefault());
 
@@ -108,19 +125,22 @@ function update(dt){
   player.y=Math.max(40,Math.min(H-40,player.y));
   player.inv=Math.max(0,player.inv-dt);
 
-  const rate=keys.Space?110:160;
+  player.rapid=Math.max(0,player.rapid-dt);player.shield=Math.max(0,player.shield-dt);player.triple=Math.max(0,player.triple-dt);toast.t=Math.max(0,toast.t-dt);
+  const rate=(keys.Space?110:160)*(player.rapid>0?0.5:1);
   if(gt-lastShot>rate){
     lastShot=gt;
-    bullets.push([player.x-12,player.y-20],[player.x+12,player.y-20]);
+    if(player.triple>0)bullets.push([player.x-10,player.y-20,player.y-20,-4],[player.x,player.y-26,player.y-26,0],[player.x+10,player.y-20,player.y-20,4]);
+    else bullets.push([player.x-12,player.y-20,player.y-20,0],[player.x+12,player.y-20,player.y-20,0]);
   }
-  for(const b of bullets)b[1]-=12;
-  bullets=bullets.filter(b=>b[1]>-20);
+  const bsp=12;
+  for(const b of bullets){b[2]=b[1];b[1]-=bsp;b[0]+=b[3]||0;}
+  bullets=bullets.filter(b=>b[1]>-20&&b[0]>-20&&b[0]<W+20);
 
   spawnTimer-=dt;
   if(spawnTimer<=0&&!boss){
     spawnTimer=Math.max(350,1000-level*70);
     const bx=rnd(60,W-60);
-    enemies.push({x:bx,bx,y:-30,t:Math.random()*6,hp:2+Math.floor(level/2),shoot:rnd(800,2000)});
+    enemies.push({x:bx,bx,y:-30,t:Math.random()*6,hp:2+Math.floor(level/2),lv:level,shoot:rnd(800,2000)});
   }
   if(!boss&&score>=nextBoss){
     const hp=80+level*40;
@@ -152,13 +172,13 @@ function update(dt){
 
   bullets=bullets.filter(b=>{
     for(const e of enemies){
-      if(Math.abs(b[0]-e.x)<24&&Math.abs(b[1]-e.y)<20){e.hp--;return false;}
+      if(Math.abs(b[0]-e.x)<24&&e.y>b[1]-20&&e.y<b[2]+20){e.hp--;return false;}
     }
-    if(boss&&dist(b[0],b[1],boss.x,boss.y)<60){boss.hp--;return false;}
+    if(boss&&Math.abs(b[0]-boss.x)<60&&boss.y>b[1]-60&&boss.y<b[2]+60){boss.hp--;return false;}
     return true;
   });
   enemies=enemies.filter(e=>{
-    if(e.hp<=0){score+=10;if(Math.random()<0.6)coins.push([e.x,e.y]);return false;}
+    if(e.hp<=0){score+=10;if(Math.random()<0.5)coins.push([e.x,e.y]);return false;}
     return true;
   });
   if(boss&&boss.hp<=0){
@@ -166,10 +186,11 @@ function update(dt){
     score+=300;level++;nextBoss=score+1000;boss=null;ebullets.length=0;
   }
 
-  for(const b of ebullets){b[0]+=b[2];b[1]+=b[3];}
+  const em=Math.min(3,Math.pow(1.2,level-1));
+  for(const b of ebullets){b[0]+=b[2]*em;b[1]+=b[3]*em;}
   ebullets=ebullets.filter(b=>b[0]>-20&&b[0]<W+20&&b[1]>-20&&b[1]<H+20);
 
-  if(player.inv<=0){
+  if(player.inv<=0&&player.shield<=0){
     const hit=ebullets.some(b=>dist(b[0],b[1],player.x,player.y)<11)||
       enemies.some(e=>Math.abs(e.x-player.x)<28&&Math.abs(e.y-player.y)<26);
     if(hit){
@@ -184,8 +205,22 @@ function update(dt){
   coins=coins.filter(c=>{
     const d=dist(c[0],c[1],player.x,player.y);
     if(d<120){c[0]+=(player.x-c[0])*0.12;c[1]+=(player.y-c[1])*0.12;}else c[1]+=2;
-    if(d<25){coinCount++;return false;}
+    if(d<25){coinCount++;if(coinCount%5===0)boosts.push({x:rnd(40,W-40),y:-20,type:rnd(0,3)});return false;}
     return c[1]<=H+20;
+  });
+
+  boosts=boosts.filter(o=>{
+    o.y+=2.5;
+    if(dist(o.x,o.y,player.x,player.y)<32){
+      const B=BOOST[o.type];
+      if(o.type===0)player.hp=Math.min(8,player.hp+1);
+      else if(o.type===1)player.rapid=Math.min(30000,player.rapid+8000);
+      else if(o.type===2)player.triple=Math.min(30000,player.triple+8000);
+      else player.shield=Math.min(30000,player.shield+5000);
+      toast={t:1800,text:B.n,c:B.c};
+      return false;
+    }
+    return o.y<H+20;
   });
 }
 
@@ -196,8 +231,11 @@ function draw(){
     ctx.fillStyle="rgb("+c+","+c+","+c+")";
     const r=s[2]<2?1:2;ctx.fillRect(s[0],s[1],r,r);
   }
-  for(const b of bullets)drawImg("bullet",b[0],b[1]);
-  for(const e of enemies)drawImg("enemy",e.x,e.y);
+  for(const b of bullets){
+    if(b[3]){ctx.save();ctx.translate(b[0],b[1]);ctx.rotate(Math.atan2(b[3],12));drawImg("bullet",0,0);ctx.restore();}
+    else drawImg("bullet",b[0],b[1]);
+  }
+  for(const e of enemies)drawImg("enemy",e.x,e.y,enemyImg(e.lv));
   if(boss){
     drawImg("boss",boss.x,boss.y);
     ctx.fillStyle="#3c3c3c";ctx.fillRect(100,20,W-200,12);
@@ -211,17 +249,40 @@ function draw(){
     ctx.fillStyle="#ffd23c";ctx.beginPath();ctx.arc(c[0],c[1],7,0,7);ctx.fill();
     ctx.strokeStyle="#c88c14";ctx.lineWidth=2;ctx.stroke();
   }
+  for(const o of boosts){
+    const B=BOOST[o.type];
+    ctx.save();ctx.shadowColor=B.c;ctx.shadowBlur=16;
+    ctx.fillStyle=B.c;ctx.beginPath();ctx.arc(o.x,o.y,13,0,7);ctx.fill();
+    ctx.restore();
+    ctx.strokeStyle="#fff";ctx.lineWidth=2;ctx.beginPath();ctx.arc(o.x,o.y,13,0,7);ctx.stroke();
+    ctx.fillStyle="#fff";ctx.font="bold 14px Consolas,monospace";ctx.textAlign="center";ctx.fillText(B.l,o.x,o.y+5);
+  }
   if(!over&&!(player.inv>0&&Math.floor(gt/80)%2))drawImg("player",player.x,player.y);
+  if(!over&&player.shield>0&&!(player.shield<1500&&Math.floor(gt/120)%2)){
+    const g=ctx.createRadialGradient(player.x,player.y,20,player.x,player.y,46);
+    g.addColorStop(0,"rgba(74,168,255,0)");g.addColorStop(1,"rgba(74,168,255,0.35)");
+    ctx.save();ctx.shadowColor="#4aa8ff";ctx.shadowBlur=14;
+    ctx.fillStyle=g;ctx.beginPath();ctx.arc(player.x,player.y,46,0,7);ctx.fill();
+    ctx.strokeStyle="#7cc4ff";ctx.lineWidth=3;ctx.beginPath();ctx.arc(player.x,player.y,46,0,7);ctx.stroke();
+    ctx.restore();
+  }
 
   ctx.font="22px Consolas,monospace";ctx.textAlign="left";
   ctx.fillStyle="#ffd23c";ctx.fillText("Зоос: "+coinCount,10,28);
   ctx.fillStyle="#fff";ctx.fillText("Оноо: "+score,10,54);
   ctx.fillStyle="#5ae678";ctx.fillText("Түвшин: "+level,10,80);
   ctx.fillStyle="#9fb0c0";ctx.fillText("Дээд: "+Math.max(best,score),10,106);
+  ctx.font="16px Consolas,monospace";
+  let by=130;
+  if(player.rapid>0){ctx.fillStyle=BOOST[1].c;ctx.fillText(BOOST[1].n+" "+Math.ceil(player.rapid/1000)+"с",10,by);by+=22;}
+  if(player.triple>0){ctx.fillStyle=BOOST[2].c;ctx.fillText(BOOST[2].n+" "+Math.ceil(player.triple/1000)+"с",10,by);by+=22;}
+  if(player.shield>0){ctx.fillStyle=BOOST[3].c;ctx.fillText(BOOST[3].n+" "+Math.ceil(player.shield/1000)+"с",10,by);by+=22;}
+  ctx.font="22px Consolas,monospace";
   ctx.fillStyle="#ff5070";
   for(let i=0;i<player.hp;i++){ctx.beginPath();ctx.arc(W-20-i*26,22,9,0,7);ctx.fill();}
 
   ctx.textAlign="center";
+  if(toast.t>0){ctx.fillStyle=toast.c;ctx.font="bold 26px Consolas,monospace";ctx.fillText(toast.text,W/2,H/2-120);}
   if(paused){ctx.fillStyle="#fff";ctx.font="bold 48px Consolas,monospace";ctx.fillText("ТҮР ЗОГСООЛОО",W/2,H/2);}
   if(over){
     ctx.fillStyle="#ff5070";ctx.font="bold 48px Consolas,monospace";ctx.fillText("ТОГЛООМ ДУУСЛАА",W/2,H/2-30);
